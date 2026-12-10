@@ -1,16 +1,5 @@
 import type * as monaco from "monaco-editor";
 
-interface BenchMessage {
-  Event?: string;
-  currentContent?: string;
-  incremental?: boolean;
-  sentAt?: number;
-}
-
-interface ToggleMessageHandler {
-  postMessage(this: unknown, message: BenchMessage): void;
-}
-
 function round3(value: number): number {
   return Math.round(value * 1000) / 1000;
 }
@@ -29,7 +18,7 @@ function p95(sorted: number[]): number {
   return sorted[index];
 }
 
-export async function runKeystrokeBenchmark(
+async function runKeystrokeBenchmarkOnce(
   keystrokes: number,
   intervalMs: number,
   mode: "incremental" | "legacy" = "incremental"
@@ -55,76 +44,36 @@ export async function runKeystrokeBenchmark(
   let payloadChars = 0;
   const triggerMs: number[] = [];
 
-  const originalGetValue = ed.getValue;
-  const wrappedGetValue = function (
-    this: unknown,
-    ...args: Parameters<typeof ed.getValue>
-  ): ReturnType<typeof ed.getValue> {
-    const start = performance.now();
-    try {
-      return originalGetValue.apply(this, args);
-    } finally {
-      getValueMs += performance.now() - start;
-      getValueCalls += 1;
-    }
-  };
+  const previousHook = window.__codeAppBenchHook;
 
-  const toggleMessageHandler = (window as any).webkit?.messageHandlers
-    ?.toggleMessageHandler as ToggleMessageHandler | undefined;
-  const originalPostMessage = toggleMessageHandler?.postMessage;
-
-  const wrappedPostMessage = function (
-    this: unknown,
-    message: BenchMessage
-  ): void {
-    if (!originalPostMessage) {
-      return;
-    }
-    if (
-      !message ||
-      typeof message !== "object" ||
-      message.Event !== "Content changed"
-    ) {
-      originalPostMessage.call(this, message);
-      return;
-    }
-    message.sentAt = performance.timeOrigin + performance.now();
-    if (mode === "legacy") {
-      message.currentContent = ed.getValue();
-      delete message.incremental;
-    }
-    postMessageCalls += 1;
-    payloadChars += typeof message.currentContent === "string" ? message.currentContent.length : 0;
-    const start = performance.now();
-    try {
-      originalPostMessage.call(this, message);
-    } finally {
-      postMessageMs += performance.now() - start;
-    }
+  window.__codeAppBenchHook = {
+    post(message, send) {
+      message.sentAt = performance.timeOrigin + performance.now();
+      if (mode === "legacy") {
+        const getValueStart = performance.now();
+        try {
+          message.currentContent = ed.getValue();
+        } finally {
+          getValueMs += performance.now() - getValueStart;
+          getValueCalls += 1;
+        }
+        delete message.incremental;
+      }
+      payloadChars +=
+        typeof message.currentContent === "string"
+          ? message.currentContent.length
+          : 0;
+      postMessageCalls += 1;
+      const postMessageStart = performance.now();
+      try {
+        send();
+      } finally {
+        postMessageMs += performance.now() - postMessageStart;
+      }
+    },
   };
 
   try {
-    ed.getValue = wrappedGetValue;
-
-    if (toggleMessageHandler && originalPostMessage) {
-      try {
-        toggleMessageHandler.postMessage = wrappedPostMessage;
-        if (toggleMessageHandler.postMessage !== wrappedPostMessage) {
-          throw new TypeError("Failed to assign postMessage");
-        }
-      } catch {
-        try {
-          Object.defineProperty(toggleMessageHandler, "postMessage", {
-            configurable: true,
-            writable: true,
-            value: wrappedPostMessage,
-          });
-        } catch {
-          // Ignore: leave the original handler in place.
-        }
-      }
-    }
-
     for (let i = 0; i < keystrokes; i++) {
       const t0 = performance.now();
       ed.trigger("bench", "type", { text: "a" });
@@ -134,30 +83,7 @@ export async function runKeystrokeBenchmark(
       });
     }
   } finally {
-    try {
-      ed.getValue = originalGetValue;
-    } catch {
-      // Ignore: restoration is best effort.
-    }
-
-    if (toggleMessageHandler && originalPostMessage) {
-      try {
-        toggleMessageHandler.postMessage = originalPostMessage;
-        if (toggleMessageHandler.postMessage !== originalPostMessage) {
-          throw new TypeError("Failed to restore postMessage");
-        }
-      } catch {
-        try {
-          Object.defineProperty(toggleMessageHandler, "postMessage", {
-            configurable: true,
-            writable: true,
-            value: originalPostMessage,
-          });
-        } catch {
-          // Ignore: restoration is best effort.
-        }
-      }
-    }
+    window.__codeAppBenchHook = previousHook;
   }
 
   const sortedTriggerMs = [...triggerMs].sort((a, b) => a - b);
@@ -185,5 +111,34 @@ export async function runKeystrokeBenchmark(
     getValueCallsPerKey: round3(
       keystrokes > 0 ? getValueCalls / keystrokes : 0
     ),
+    bridgeMsPerKey: round3(
+      keystrokes > 0 ? (getValueMs + postMessageMs) / keystrokes : 0
+    ),
   };
+}
+
+// Runs are serialised: if a new run were started while an earlier one was
+// still awaiting its final timer, the two runs would share the global bench
+// hook and the earlier run's cleanup would remove the later run's hook, so
+// some keystrokes would be posted without it.
+let benchmarkQueue: Promise<void> = Promise.resolve();
+let activeBenchmarks = 0;
+
+export function runKeystrokeBenchmark(
+  keystrokes: number,
+  intervalMs: number,
+  mode: "incremental" | "legacy" = "incremental"
+): Promise<void> {
+  activeBenchmarks += 1;
+  (window as any).__codeAppBenchBusy = true;
+  const run = benchmarkQueue.then(() =>
+    runKeystrokeBenchmarkOnce(keystrokes, intervalMs, mode)
+  );
+  benchmarkQueue = run
+    .catch(() => undefined)
+    .then(() => {
+      activeBenchmarks -= 1;
+      (window as any).__codeAppBenchBusy = activeBenchmarks > 0;
+    });
+  return run;
 }

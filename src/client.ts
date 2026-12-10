@@ -92,6 +92,9 @@ declare global {
       mode?: "incremental" | "legacy"
     ) => Promise<void>;
     __codeAppBenchResult?: unknown;
+    __codeAppBenchHook?:
+      | { post: (message: Record<string, unknown>, send: () => void) => void }
+      | undefined;
   }
 }
 

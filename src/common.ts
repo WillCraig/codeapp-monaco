@@ -268,12 +268,22 @@ export function applyListeners(instance: monaco.editor.IStandaloneCodeEditor) {
 
     // Native side fetches the current text on demand via getValueForModel,
     // so only notify it that the content changed incrementally.
-    (window as any).webkit.messageHandlers.toggleMessageHandler.postMessage({
+    const message: Record<string, unknown> = {
       Event: "Content changed",
       VersionID: versionID,
       URI: modelPath,
       incremental: true,
-    });
+    };
+    const send = () =>
+      (window as any).webkit.messageHandlers.toggleMessageHandler.postMessage(
+        message
+      );
+    const hook = window.__codeAppBenchHook;
+    if (hook) {
+      hook.post(message, send);
+    } else {
+      send();
+    }
   });
 
   monaco.editor.onDidChangeMarkers((_markers) => {
