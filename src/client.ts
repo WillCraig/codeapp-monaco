@@ -39,6 +39,7 @@ import {
 } from "./common";
 import { CodeStorage } from "./storage";
 import { toggleVimMode } from "./vim";
+import { runKeystrokeBenchmark } from "./bench";
 import { workerConfig } from "./utilities";
 
 declare global {
@@ -81,6 +82,10 @@ declare global {
 
     // vim
     toggleVimMode: (enabled: boolean) => void;
+
+    // benchmark
+    __codeAppRunKeystrokeBenchmark: (keystrokes: number, intervalMs: number) => Promise<void>;
+    __codeAppBenchResult?: unknown;
   }
 }
 
@@ -109,6 +114,8 @@ export function installInterface() {
   window.applyBase64AsTheme = applyBase64AsTheme;
 
   window.toggleVimMode = toggleVimMode;
+
+  window.__codeAppRunKeystrokeBenchmark = runKeystrokeBenchmark;
 }
 
 export const configureMonacoWorkers = () => {
