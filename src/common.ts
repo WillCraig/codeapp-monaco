@@ -69,6 +69,13 @@ export function renameModel(base64OldUrl: string, base64NewUrl: string) {
   model1.dispose();
 }
 
+export function getValueForModel(base64Url: string): string | null {
+  const url = decodeBase64(base64Url);
+  const model = monaco.editor.getModel(monaco.Uri.parse(url));
+  if (!model) return null;
+  return model.getValue();
+}
+
 export function setValueForModel(base64Url: string, base64Content: string) {
   const url = decodeBase64(base64Url);
   const model = monaco.editor.getModel(monaco.Uri.parse(url));
@@ -258,40 +265,14 @@ export function applyListeners(instance: monaco.editor.IStandaloneCodeEditor) {
     }
 
     const versionID = currentModel.getAlternativeVersionId();
-    const content = instance.getValue();
 
-    let startLineNumber = Number.NEGATIVE_INFINITY;
-    let endLineNumber = Number.POSITIVE_INFINITY;
-    event.changes.forEach((change) => {
-      if (change.range.startLineNumber > startLineNumber) {
-        startLineNumber = change.range.startLineNumber;
-      }
-      if (change.range.endLineNumber < endLineNumber) {
-        endLineNumber = change.range.endLineNumber;
-      }
-    });
-    const startOffset = currentModel.getOffsetAt({
-      column: 0,
-      lineNumber: startLineNumber,
-    });
-
-    const numberOfLines = currentModel.getLineCount();
-
-    const endOffset =
-      numberOfLines < endLineNumber
-        ? startOffset
-        : currentModel.getOffsetAt({
-            column: currentModel.getLineLength(endLineNumber),
-            lineNumber: endLineNumber,
-          });
-
+    // Native side fetches the current text on demand via getValueForModel,
+    // so only notify it that the content changed incrementally.
     (window as any).webkit.messageHandlers.toggleMessageHandler.postMessage({
       Event: "Content changed",
       VersionID: versionID,
       URI: modelPath,
-      currentContent: content,
-      startOffset: startOffset,
-      endOffset: endOffset,
+      incremental: true,
     });
   });
 

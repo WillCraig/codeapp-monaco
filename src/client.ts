@@ -28,6 +28,7 @@ import { EditorContributionRegistry } from "vscode/vscode/vs/editor/browser/edit
 import { applyBase64AsTheme } from "./theme";
 import {
   applyListeners,
+  getValueForModel,
   goToNextDiff,
   goToPreviousDiff,
   onRequestNewTextModel,
@@ -52,6 +53,7 @@ declare global {
     onRequestNewTextModel: (base64Url: string, base64Content: string) => void;
     renameModel: (base64OldUrl: string, base64NewUrl: string) => void;
     setValueForModel: (base64Url: string, base64Content: string) => void;
+    getValueForModel: (base64Url: string) => string | null;
     switchToDiffView: (
       base64OriginalText: string,
       base64ModifiedText: string,
@@ -99,6 +101,7 @@ export function installInterface() {
   window.onRequestNewTextModel = onRequestNewTextModel;
   window.renameModel = renameModel;
   window.setValueForModel = setValueForModel;
+  window.getValueForModel = getValueForModel;
   window.switchToDiffView = switchToDiffView;
   window.switchToNormalView = switchToNormalView;
   window.goToNextDiff = goToNextDiff;
