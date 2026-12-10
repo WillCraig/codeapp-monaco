@@ -2,7 +2,7 @@ import type * as monaco from "monaco-editor";
 
 interface BenchMessage {
   Event?: string;
-  currentContent: string | undefined;
+  currentContent?: string;
   incremental?: boolean;
   sentAt?: number;
 }
