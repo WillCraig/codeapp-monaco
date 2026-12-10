@@ -2,7 +2,8 @@ import type * as monaco from "monaco-editor";
 
 interface BenchMessage {
   Event?: string;
-  readonly currentContent?: unknown;
+  currentContent: string | undefined;
+  incremental?: boolean;
   sentAt?: number;
 }
 
@@ -28,7 +29,11 @@ function p95(sorted: number[]): number {
   return sorted[index];
 }
 
-export async function runKeystrokeBenchmark(keystrokes: number, intervalMs: number): Promise<void> {
+export async function runKeystrokeBenchmark(
+  keystrokes: number,
+  intervalMs: number,
+  mode: "incremental" | "legacy" = "incremental"
+): Promise<void> {
   const ed: monaco.editor.IStandaloneCodeEditor | undefined = window.editor;
   const model = ed?.getModel();
 
@@ -84,6 +89,10 @@ export async function runKeystrokeBenchmark(keystrokes: number, intervalMs: numb
       return;
     }
     message.sentAt = performance.timeOrigin + performance.now();
+    if (mode === "legacy") {
+      message.currentContent = ed.getValue();
+      delete message.incremental;
+    }
     postMessageCalls += 1;
     payloadChars += typeof message.currentContent === "string" ? message.currentContent.length : 0;
     const start = performance.now();
@@ -161,6 +170,7 @@ export async function runKeystrokeBenchmark(keystrokes: number, intervalMs: numb
 
   window.__codeAppBenchResult = {
     modelChars: round3(model.getValueLength()),
+    mode,
     keystrokes,
     triggerMsMedian: round3(triggerMsMedian),
     triggerMsP95: round3(triggerMsP95),

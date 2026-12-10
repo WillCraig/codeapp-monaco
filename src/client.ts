@@ -86,7 +86,11 @@ declare global {
     toggleVimMode: (enabled: boolean) => void;
 
     // benchmark
-    __codeAppRunKeystrokeBenchmark: (keystrokes: number, intervalMs: number) => Promise<void>;
+    __codeAppRunKeystrokeBenchmark: (
+      keystrokes: number,
+      intervalMs: number,
+      mode?: "incremental" | "legacy"
+    ) => Promise<void>;
     __codeAppBenchResult?: unknown;
   }
 }
