@@ -58,6 +58,14 @@ async function runKeystrokeBenchmarkOnce(
           getValueCalls += 1;
         }
         delete message.incremental;
+      } else {
+        // The benchmark mode is authoritative while it runs, even if the
+        // live sync-mode toggle is in legacy: an incremental run must
+        // never leak a full-text payload into Swift.
+        delete message.currentContent;
+        delete message.startOffset;
+        delete message.endOffset;
+        message.incremental = true;
       }
       payloadChars +=
         typeof message.currentContent === "string"
