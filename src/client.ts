@@ -28,6 +28,7 @@ import { EditorContributionRegistry } from "vscode/vscode/vs/editor/browser/edit
 import { applyBase64AsTheme } from "./theme";
 import {
   applyListeners,
+  getValueForModel,
   goToNextDiff,
   goToPreviousDiff,
   onRequestNewTextModel,
@@ -39,6 +40,13 @@ import {
 } from "./common";
 import { CodeStorage } from "./storage";
 import { toggleVimMode } from "./vim";
+import { runKeystrokeBenchmark } from "./bench";
+import {
+  codeAppLiveStatsSnapshot,
+  resetCodeAppLiveStats,
+  setCodeAppLiveStatsEnabled,
+  setCodeAppSyncMode,
+} from "./liveStats";
 import { workerConfig } from "./utilities";
 
 declare global {
@@ -51,6 +59,7 @@ declare global {
     onRequestNewTextModel: (base64Url: string, base64Content: string) => void;
     renameModel: (base64OldUrl: string, base64NewUrl: string) => void;
     setValueForModel: (base64Url: string, base64Content: string) => void;
+    getValueForModel: (base64Url: string) => string | null;
     switchToDiffView: (
       base64OriginalText: string,
       base64ModifiedText: string,
@@ -81,6 +90,25 @@ declare global {
 
     // vim
     toggleVimMode: (enabled: boolean) => void;
+
+    // benchmark
+    __codeAppRunKeystrokeBenchmark: (
+      keystrokes: number,
+      intervalMs: number,
+      mode?: "incremental" | "legacy"
+    ) => Promise<void>;
+    __codeAppBenchResult?: unknown;
+    __codeAppBenchHook?:
+      | { post: (message: Record<string, unknown>, send: () => void) => void }
+      | undefined;
+
+    // live typing test (debug builds only; off by default)
+    __codeAppSyncMode: "incremental" | "legacy";
+    setCodeAppSyncMode: (mode: string) => "incremental" | "legacy";
+    __codeAppLiveStatsEnabled: boolean;
+    setCodeAppLiveStatsEnabled: (enabled: boolean) => boolean;
+    __codeAppResetLiveStats: () => void;
+    __codeAppLiveStatsSnapshot: () => string;
   }
 }
 
@@ -94,6 +122,7 @@ export function installInterface() {
   window.onRequestNewTextModel = onRequestNewTextModel;
   window.renameModel = renameModel;
   window.setValueForModel = setValueForModel;
+  window.getValueForModel = getValueForModel;
   window.switchToDiffView = switchToDiffView;
   window.switchToNormalView = switchToNormalView;
   window.goToNextDiff = goToNextDiff;
@@ -109,6 +138,17 @@ export function installInterface() {
   window.applyBase64AsTheme = applyBase64AsTheme;
 
   window.toggleVimMode = toggleVimMode;
+
+  window.__codeAppRunKeystrokeBenchmark = runKeystrokeBenchmark;
+
+  // Live typing test: incremental is the default and stays the default
+  // for any bundle consumer that never calls these setters.
+  window.__codeAppSyncMode = "incremental";
+  window.setCodeAppSyncMode = setCodeAppSyncMode;
+  window.__codeAppLiveStatsEnabled = false;
+  window.setCodeAppLiveStatsEnabled = setCodeAppLiveStatsEnabled;
+  window.__codeAppResetLiveStats = resetCodeAppLiveStats;
+  window.__codeAppLiveStatsSnapshot = codeAppLiveStatsSnapshot;
 }
 
 export const configureMonacoWorkers = () => {

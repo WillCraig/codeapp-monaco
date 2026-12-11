@@ -3,6 +3,11 @@ import { decodeBase64 } from "./utilities";
 import { changeEditorThemeForColorScheme } from "./theme";
 import { computeDiffForURI } from "./diff";
 import { CodeStorage } from "./storage";
+import {
+  getCodeAppSyncMode,
+  isCodeAppLiveStatsEnabled,
+  recordCodeAppListenerSample,
+} from "./liveStats";
 
 let states: { [key: string]: monaco.editor.ICodeEditorViewState } = {};
 
@@ -67,6 +72,13 @@ export function renameModel(base64OldUrl: string, base64NewUrl: string) {
   cm2.past = cm1.past;
   cm2.future = cm1.future;
   model1.dispose();
+}
+
+export function getValueForModel(base64Url: string): string | null {
+  const url = decodeBase64(base64Url);
+  const model = monaco.editor.getModel(monaco.Uri.parse(url));
+  if (!model) return null;
+  return model.getValue();
 }
 
 export function setValueForModel(base64Url: string, base64Content: string) {
@@ -244,6 +256,11 @@ export function applyListeners(instance: monaco.editor.IStandaloneCodeEditor) {
   });
 
   instance.onDidChangeModelContent((event) => {
+    // Live typing test (see liveStats.ts): when disabled (the default)
+    // this is a single boolean check and no timestamps are taken, so the
+    // incremental path below costs nothing extra.
+    const liveEnabled = isCodeAppLiveStatsEnabled();
+    const liveStart = liveEnabled ? performance.now() : 0;
     const currentModel = instance.getModel();
     if (!currentModel) return;
 
@@ -258,41 +275,81 @@ export function applyListeners(instance: monaco.editor.IStandaloneCodeEditor) {
     }
 
     const versionID = currentModel.getAlternativeVersionId();
-    const content = instance.getValue();
 
-    let startLineNumber = Number.NEGATIVE_INFINITY;
-    let endLineNumber = Number.POSITIVE_INFINITY;
-    event.changes.forEach((change) => {
-      if (change.range.startLineNumber > startLineNumber) {
-        startLineNumber = change.range.startLineNumber;
-      }
-      if (change.range.endLineNumber < endLineNumber) {
-        endLineNumber = change.range.endLineNumber;
-      }
-    });
-    const startOffset = currentModel.getOffsetAt({
-      column: 0,
-      lineNumber: startLineNumber,
-    });
+    // Two sync modes, switchable at runtime via
+    // window.setCodeAppSyncMode("incremental" | "legacy") (debug live
+    // typing test; default is incremental):
+    // - incremental (new): only notify Swift that content changed. Swift
+    //   fetches the current text on demand via getValueForModel.
+    // - legacy (old): reproduce the pre-incremental message exactly:
+    //   currentContent: instance.getValue() plus startOffset/endOffset
+    //   computed as the old code did, with no incremental flag.
+    let message: Record<string, unknown>;
+    if (getCodeAppSyncMode() === "legacy") {
+      const content = instance.getValue();
 
-    const numberOfLines = currentModel.getLineCount();
+      let startLineNumber = Number.NEGATIVE_INFINITY;
+      let endLineNumber = Number.POSITIVE_INFINITY;
+      event.changes.forEach((change) => {
+        if (change.range.startLineNumber > startLineNumber) {
+          startLineNumber = change.range.startLineNumber;
+        }
+        if (change.range.endLineNumber < endLineNumber) {
+          endLineNumber = change.range.endLineNumber;
+        }
+      });
+      const startOffset = currentModel.getOffsetAt({
+        column: 0,
+        lineNumber: startLineNumber,
+      });
 
-    const endOffset =
-      numberOfLines < endLineNumber
-        ? startOffset
-        : currentModel.getOffsetAt({
-            column: currentModel.getLineLength(endLineNumber),
-            lineNumber: endLineNumber,
-          });
+      const numberOfLines = currentModel.getLineCount();
 
-    (window as any).webkit.messageHandlers.toggleMessageHandler.postMessage({
-      Event: "Content changed",
-      VersionID: versionID,
-      URI: modelPath,
-      currentContent: content,
-      startOffset: startOffset,
-      endOffset: endOffset,
-    });
+      const endOffset =
+        numberOfLines < endLineNumber
+          ? startOffset
+          : currentModel.getOffsetAt({
+              column: currentModel.getLineLength(endLineNumber),
+              lineNumber: endLineNumber,
+            });
+
+      message = {
+        Event: "Content changed",
+        VersionID: versionID,
+        URI: modelPath,
+        currentContent: content,
+        startOffset: startOffset,
+        endOffset: endOffset,
+      };
+    } else {
+      // Native side fetches the current text on demand via
+      // getValueForModel, so only notify it that content changed.
+      message = {
+        Event: "Content changed",
+        VersionID: versionID,
+        URI: modelPath,
+        incremental: true,
+      };
+    }
+    if (liveEnabled) {
+      // Epoch timestamp (performance.timeOrigin + performance.now()) at
+      // listener entry; Swift diffs its receipt time against this to get
+      // end-to-end latency. Only sent while the live test is enabled.
+      message.sentAt = performance.timeOrigin + liveStart;
+    }
+    const send = () =>
+      (window as any).webkit.messageHandlers.toggleMessageHandler.postMessage(
+        message
+      );
+    const hook = window.__codeAppBenchHook;
+    if (hook) {
+      hook.post(message, send);
+    } else {
+      send();
+    }
+    if (liveEnabled) {
+      recordCodeAppListenerSample(performance.now() - liveStart);
+    }
   });
 
   monaco.editor.onDidChangeMarkers((_markers) => {
