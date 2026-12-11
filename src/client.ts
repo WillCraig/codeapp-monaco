@@ -41,6 +41,12 @@ import {
 import { CodeStorage } from "./storage";
 import { toggleVimMode } from "./vim";
 import { runKeystrokeBenchmark } from "./bench";
+import {
+  codeAppLiveStatsSnapshot,
+  resetCodeAppLiveStats,
+  setCodeAppLiveStatsEnabled,
+  setCodeAppSyncMode,
+} from "./liveStats";
 import { workerConfig } from "./utilities";
 
 declare global {
@@ -95,6 +101,14 @@ declare global {
     __codeAppBenchHook?:
       | { post: (message: Record<string, unknown>, send: () => void) => void }
       | undefined;
+
+    // live typing test (debug builds only; off by default)
+    __codeAppSyncMode: "incremental" | "legacy";
+    setCodeAppSyncMode: (mode: string) => "incremental" | "legacy";
+    __codeAppLiveStatsEnabled: boolean;
+    setCodeAppLiveStatsEnabled: (enabled: boolean) => boolean;
+    __codeAppResetLiveStats: () => void;
+    __codeAppLiveStatsSnapshot: () => string;
   }
 }
 
@@ -126,6 +140,15 @@ export function installInterface() {
   window.toggleVimMode = toggleVimMode;
 
   window.__codeAppRunKeystrokeBenchmark = runKeystrokeBenchmark;
+
+  // Live typing test: incremental is the default and stays the default
+  // for any bundle consumer that never calls these setters.
+  window.__codeAppSyncMode = "incremental";
+  window.setCodeAppSyncMode = setCodeAppSyncMode;
+  window.__codeAppLiveStatsEnabled = false;
+  window.setCodeAppLiveStatsEnabled = setCodeAppLiveStatsEnabled;
+  window.__codeAppResetLiveStats = resetCodeAppLiveStats;
+  window.__codeAppLiveStatsSnapshot = codeAppLiveStatsSnapshot;
 }
 
 export const configureMonacoWorkers = () => {
